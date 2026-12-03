@@ -87,6 +87,16 @@ export class WorkshopBot {
   }
 
   async handleCallback(query: CallbackQuery) {
+    try {
+      await this.runCallback(query)
+    } catch (error) {
+      console.error('Workshop button failed:', error)
+      // Without an answer the button keeps spinning and the owner sees nothing.
+      await this.deps.client.answerCallbackQuery(query.id, this.deps.t.workshop.failed).catch(() => undefined)
+    }
+  }
+
+  private async runCallback(query: CallbackQuery) {
     const { client, repo, t } = this.deps
     const parsed = parseCallback(query.data)
     const chatId = query.message?.chat.id
@@ -100,7 +110,14 @@ export class WorkshopBot {
         await client.answerCallbackQuery(query.id)
         return client.editMessageText(chatId, messageId, t.workshop.cancelled)
       }
-      const orderId = await this.createOrder(draft.payload, query.from.id)
+
+      let orderId: number
+      try {
+        orderId = await this.createOrder(draft.payload, query.from.id)
+      } catch (error) {
+        await repo.restoreDraft(draft).catch((restoreError) => console.error('Draft could not be restored:', restoreError))
+        throw error
+      }
       await client.answerCallbackQuery(query.id, t.workshop.created(orderId))
       return this.showOrder(chatId, orderId, t.workshop.created(orderId), messageId)
     }
@@ -202,14 +219,19 @@ export class WorkshopBot {
       source: draft.source,
     })
 
-    await repo.addItems(order.id, data.items ?? [])
-    await repo.addMaterials(order.id, data.materials ?? [])
-    if (data.payment?.amount) await repo.addPayment(order.id, data.payment)
-    await repo.addEvent(order.id, {
-      kind: 'created', text: t.workshop.created(order.id), raw_input: data.transcript,
-      telegram_file_id: draft.telegramFileId, actor_telegram_id: actorTelegramId,
-    })
-    if (draft.photo) await this.saveFile(order.id, draft.photo.fileId)
+    // The order row exists now; a failure in the extras must not bring the draft back and create a duplicate.
+    try {
+      await repo.addItems(order.id, data.items ?? [])
+      await repo.addMaterials(order.id, data.materials ?? [])
+      if (data.payment?.amount) await repo.addPayment(order.id, data.payment)
+      await repo.addEvent(order.id, {
+        kind: 'created', text: t.workshop.created(order.id), raw_input: data.transcript,
+        telegram_file_id: draft.telegramFileId, actor_telegram_id: actorTelegramId,
+      })
+      if (draft.photo) await this.saveFile(order.id, draft.photo.fileId)
+    } catch (error) {
+      console.error(`Order #${order.id} was created, but some details were not saved:`, error)
+    }
     return order.id
   }
 

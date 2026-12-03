@@ -41,6 +41,15 @@ export interface NewMaterial { name: string; quantity?: number | null; unit?: st
 export interface NewPayment { amount: number; kind: PaymentKind; method?: PaymentMethod | null; note?: string | null }
 export interface NewEvent { kind: string; text: string; raw_input?: string | null; telegram_file_id?: string | null; actor_telegram_id?: number | null }
 
+export interface StoredDraft<T> {
+  id: string
+  chat_id: number
+  telegram_user_id: number
+  payload: T
+  message_id: number | null
+  created_at: string
+}
+
 function check<T>(result: { data: T; error: { message: string } | null }) {
   if (result.error) throw new Error(result.error.message)
   return result.data
@@ -171,6 +180,11 @@ export class WorkshopRepository {
     const data = check(
       await this.supabase.from('workshop_drafts').delete().eq('id', id).select('*').maybeSingle(),
     )
-    return (data as { chat_id: number; telegram_user_id: number; payload: T } | null) ?? null
+    return (data as StoredDraft<T> | null) ?? null
+  }
+
+  /** Puts a taken draft back, so the owner can tap "confirm" again after a failure. */
+  async restoreDraft<T>(draft: StoredDraft<T>) {
+    check(await this.supabase.from('workshop_drafts').insert(draft))
   }
 }
