@@ -224,7 +224,7 @@ export const en: Dictionary = {
     aiLanguage: 'English',
     voiceOn: "🔊 Got it, buddy, I'll talk out loud too",
     voiceOff: '🔇 Okay, no voice notes — text only',
-    voiceDirection: 'Say it in English warmly, casually, and friendly, like an old friend and workshop partner',
+    voiceDirection: 'Read the transcript warmly, casually and in a friendly way, like an old friend and workshop partner',
     welcome: "Hey buddy! 👋 I'm here. Send a voice note, a text, or forward what the clients wrote and I'll sort it into orders. Ask me anything: “what are we installing today?”, “who owes us?”, “what's up with Petrenko?”",
     notConfigured: 'The assistant is not set up yet: add GEMINI_API_KEY in Vercel.',
     failed: "Something went wrong and I couldn't read that 😕 Try again in a minute.",

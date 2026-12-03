@@ -223,7 +223,7 @@ export const ru = {
     aiLanguage: 'Russian',
     voiceOn: '🔊 Ок, брат, теперь ещё и голосом буду отвечать',
     voiceOff: '🔇 Хорошо, без голосовых — только текстом',
-    voiceDirection: 'Скажи по-русски тепло, непринуждённо и по-дружески, как старый друг и напарник по мастерской',
+    voiceDirection: 'Read the Russian transcript warmly, casually and in a friendly way, like an old friend and workshop partner',
     welcome: 'Здорово, брат! 👋 Я на связи. Кидай голосовое, пиши или пересылай, что там клиенты пишут — я всё разложу по заказам. И спрашивай что хочешь: «что сегодня монтируем?», «кто нам должен?», «что там с Петренко?»',
     notConfigured: 'Помощник ещё не настроен: добавьте GEMINI_API_KEY в Vercel.',
     failed: 'Что-то пошло не так, не смог разобрать 😕 Попробуй ещё раз через минуту.',

@@ -224,7 +224,7 @@ export const uk: Dictionary = {
     aiLanguage: 'Ukrainian',
     voiceOn: '🔊 Ок, брате, тепер ще й говоритиму голосом',
     voiceOff: '🔇 Добре, без голосових — тільки текстом',
-    voiceDirection: 'Скажи українською тепло, невимушено й по-дружньому, як старий друг і напарник по майстерні',
+    voiceDirection: 'Read the Ukrainian transcript warmly, casually and in a friendly way, like an old friend and workshop partner',
     welcome: 'Здоров, брате! 👋 Я на звʼязку. Кидай голосове, пиши або пересилай, що там клієнти пишуть — я все розкладу по замовленнях. І питай що хочеш: «що сьогодні монтуємо?», «хто нам винен?», «що там з Петренком?»',
     notConfigured: 'Помічник ще не налаштований: додайте GEMINI_API_KEY у Vercel.',
     failed: 'Щось пішло не так, не зміг розібрати 😕 Спробуй ще раз за хвилину.',

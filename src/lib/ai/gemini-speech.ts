@@ -23,12 +23,16 @@ export class GeminiSpeech {
     this.models = [model, ...FALLBACK_MODELS.filter((fallback) => fallback !== model)]
   }
 
-  /** `direction` tells the model how to say it, e.g. "warmly, like an old friend". */
+  /**
+   * `direction` tells the model how to say it. A plain "direction: text" prompt gets read out loud
+   * word for word, so the direction goes into a separate director's-notes section.
+   */
   async synthesize(text: string, direction: string) {
+    const prompt = `### DIRECTOR'S NOTES\n${direction}. Speak only the transcript.\n\n### TRANSCRIPT\n${text}`
     let lastError: unknown
     for (const model of this.models) {
       try {
-        return await this.request(model, `${direction}: ${text}`)
+        return await this.request(model, prompt)
       } catch (error) {
         lastError = error
         this.onFallback(`Gemini speech model unavailable, trying the next one: ${(error as Error).message}`)
