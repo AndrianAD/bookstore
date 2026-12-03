@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 
 /** Sections of the memory document, in the order they appear. Headings are what the owner reads and edits. */
 export const MEMORY_SECTIONS = {
+  style: 'Стиль відповідей',
   company: 'Компанія',
   owner: 'Власник',
   team: 'Команда',

@@ -25,6 +25,8 @@ export interface OrderPatch {
   total_amount?: number | null
   currency?: WorkshopCurrency
   deadline?: string | null
+  measure_at?: string | null
+  install_at?: string | null
   assignee_id?: string | null
   assignee_name?: string | null
   notes?: string | null

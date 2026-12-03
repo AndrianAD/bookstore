@@ -83,6 +83,9 @@ export interface WorkshopOrder {
   total_amount: number | null
   currency: WorkshopCurrency
   deadline: string | null
+  /** Local midnight means the day is known but not the time (see dates.ts). */
+  measure_at: string | null
+  install_at: string | null
   assignee_id: string | null
   assignee_name: string | null
   source: OrderSource

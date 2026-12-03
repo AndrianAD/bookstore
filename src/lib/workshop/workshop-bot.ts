@@ -3,6 +3,7 @@ import { AppLogger } from '@/lib/logger'
 import { CallbackQuery, IncomingMessage, TelegramClient, escapeHtml } from '@/lib/telegram/client'
 import { AssistantInput, Interpretation, WorkshopAssistant } from './assistant'
 import { draftKeyboard, formatMoney, orderKeyboard, parseCallback, renderDraftCard, renderOrderCard } from './cards'
+import { WORKSHOP_TIMEZONE, localToIso, nowIn } from './dates'
 import { MemoryFact, WorkshopMemory } from './memory'
 import { OrderPatch, WorkshopRepository } from './repository'
 import { OrderSource, WorkshopOrderDetails, balanceDue } from './types'
@@ -30,8 +31,27 @@ interface Draft {
 
 const HTML = { parse_mode: 'HTML' } as const
 
-function todayIn(timezone: string) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date())
+/** Telegram rejects messages over 4096 characters; long summaries are sent in parts. */
+const MESSAGE_LIMIT = 3800
+
+function splitMessage(text: string) {
+  const chunks: string[] = []
+  let current = ''
+  for (const paragraph of text.split('\n')) {
+    const candidate = current ? `${current}\n${paragraph}` : paragraph
+    if (candidate.length <= MESSAGE_LIMIT) {
+      current = candidate
+      continue
+    }
+    if (current) chunks.push(current)
+    current = paragraph
+    while (current.length > MESSAGE_LIMIT) {
+      chunks.push(current.slice(0, MESSAGE_LIMIT))
+      current = current.slice(MESSAGE_LIMIT)
+    }
+  }
+  if (current) chunks.push(current)
+  return chunks
 }
 
 function sourceOf(message: IncomingMessage): OrderSource {
@@ -98,8 +118,12 @@ export class WorkshopBot {
       case 'update_order':
         return this.applyToOrder(message, interpretation, memoryNote)
       default:
-        return client.sendMessage(chatId, [escapeHtml(interpretation.reply), memoryNote].filter(Boolean).join('\n\n'), HTML)
+        return this.sendLong(chatId, [escapeHtml(interpretation.reply), memoryNote].filter(Boolean).join('\n\n'))
     }
+  }
+
+  private async sendLong(chatId: number, html: string) {
+    for (const chunk of splitMessage(html)) await this.deps.client.sendMessage(chatId, chunk, HTML)
   }
 
   async handleCallback(query: CallbackQuery) {
@@ -180,11 +204,11 @@ export class WorkshopBot {
   }
 
   private async context() {
-    const { repo, memory, t, timezone = 'Europe/Kyiv' } = this.deps
+    const { repo, memory, t, timezone = WORKSHOP_TIMEZONE } = this.deps
     const [stages, members, orders, memoryText] = await Promise.all([
-      repo.listStages(), repo.listMembers(), repo.listOpenOrders(), memory.read(),
+      repo.listStages(), repo.listMembers(), repo.listOrders(), memory.read(),
     ])
-    return { today: todayIn(timezone), language: t.workshop.aiLanguage, memory: memoryText, stages, members, orders }
+    return { now: nowIn(timezone) ?? '', language: t.workshop.aiLanguage, memory: memoryText, stages, members, orders }
   }
 
   private memoryNote(facts: MemoryFact[]) {
@@ -230,6 +254,8 @@ export class WorkshopBot {
       total_amount: data.order?.total_amount ?? null,
       currency: data.order?.currency ?? 'UAH',
       deadline: data.order?.deadline ?? null,
+      measure_at: localToIso(data.order?.measure_at),
+      install_at: localToIso(data.order?.install_at),
       assignee_id: assignee?.id ?? null,
       assignee_name: assignee ? null : data.order?.assignee_name ?? null,
       notes: data.order?.notes ?? null,
@@ -272,6 +298,10 @@ export class WorkshopBot {
     if (data.order?.title) patch.title = data.order.title
     if (data.order?.total_amount != null) patch.total_amount = data.order.total_amount
     if (data.order?.deadline) patch.deadline = data.order.deadline
+    const measureAt = localToIso(data.order?.measure_at)
+    const installAt = localToIso(data.order?.install_at)
+    if (measureAt) patch.measure_at = measureAt
+    if (installAt) patch.install_at = installAt
     if (data.order?.assignee_name) patch.assignee_name = data.order.assignee_name
     if (data.order?.notes) patch.notes = [order.notes, data.order.notes].filter(Boolean).join('\n')
     await repo.updateOrder(order.id, patch)

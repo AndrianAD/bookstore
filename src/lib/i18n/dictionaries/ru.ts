@@ -243,6 +243,8 @@ export const ru = {
     paid: 'оплачено',
     due: 'остаток',
     until: 'до',
+    measure: 'Замер',
+    install: 'Монтаж',
     voiceTranscript: '🎙',
     itemKinds: { cabinet: 'Корпус', facades: 'Фасады', countertop: 'Столешница', hardware: 'Фурнитура', other: 'Другое' },
     paymentMethods: { cash: 'наличными', card: 'картой', transfer: 'переводом' },

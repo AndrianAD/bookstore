@@ -244,6 +244,8 @@ export const uk: Dictionary = {
     paid: 'сплачено',
     due: 'залишок',
     until: 'до',
+    measure: 'Замір',
+    install: 'Монтаж',
     voiceTranscript: '🎙',
     itemKinds: { cabinet: 'Корпус', facades: 'Фасади', countertop: 'Стільниця', hardware: 'Фурнітура', other: 'Інше' },
     paymentMethods: { cash: 'готівкою', card: 'карткою', transfer: 'переказом' },

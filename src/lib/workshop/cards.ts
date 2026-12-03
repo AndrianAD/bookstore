@@ -1,6 +1,7 @@
 import type { Dictionary } from '@/lib/i18n'
 import { InlineKeyboardMarkup, escapeHtml } from '@/lib/telegram/client'
 import type { Interpretation } from './assistant'
+import { formatLocal, localToIso } from './dates'
 import {
   ItemKind, WorkshopCurrency, WorkshopMember, WorkshopOrderDetails, WorkshopStage, assigneeLabel, balanceDue, paidAmount,
 } from './types'
@@ -26,9 +27,15 @@ interface CardView {
   paid: number
   currency: WorkshopCurrency
   deadline: string | null
+  measureAt: string | null
+  installAt: string | null
   assignee: string | null
   items: Array<{ kind: ItemKind; details: string }>
+  notes: string | null
 }
+
+/** Long notes would push the buttons off screen; the full text is on the board and in summaries. */
+const NOTES_PREVIEW_CHARS = 400
 
 function renderCard(view: CardView, t: Dictionary) {
   const w = t.workshop
@@ -47,12 +54,19 @@ function renderCard(view: CardView, t: Dictionary) {
     if (view.total !== null && view.paid > 0) money.push(`${w.due} ${formatMoney(Math.max(0, view.total - view.paid), view.currency)}`)
     lines.push(`💰 ${money.filter(Boolean).join(' · ')}`)
   }
+  if (view.measureAt) lines.push(`📏 ${w.measure}: ${formatLocal(view.measureAt)}`)
+  if (view.installAt) lines.push(`🛠 ${w.install}: ${formatLocal(view.installAt)}`)
   if (view.deadline) lines.push(`📅 ${w.until} ${formatDate(view.deadline)}`)
   if (view.assignee) lines.push(`🔧 ${escapeHtml(view.assignee)}`)
 
   if (view.items.length) {
     lines.push('')
     for (const item of view.items) lines.push(`• <b>${w.itemKinds[item.kind]}:</b> ${escapeHtml(item.details)}`)
+  }
+  if (view.notes?.trim()) {
+    const notes = view.notes.trim()
+    const preview = notes.length > NOTES_PREVIEW_CHARS ? `${notes.slice(0, NOTES_PREVIEW_CHARS)}…` : notes
+    lines.push('', `📝 <i>${escapeHtml(preview)}</i>`)
   }
   return lines.join('\n')
 }
@@ -67,8 +81,11 @@ export function renderOrderCard(order: WorkshopOrderDetails, stages: WorkshopSta
     paid: paidAmount(order),
     currency: order.currency,
     deadline: order.deadline,
+    measureAt: order.measure_at,
+    installAt: order.install_at,
     assignee: assigneeLabel(order, members, order.assignee_id),
     items: order.items,
+    notes: order.notes,
   }, t)
 }
 
@@ -82,8 +99,11 @@ export function renderDraftCard(draft: Interpretation, stages: WorkshopStage[], 
     paid: draft.payment?.amount ?? 0,
     currency: draft.order?.currency ?? 'UAH',
     deadline: draft.order?.deadline ?? null,
+    measureAt: localToIso(draft.order?.measure_at),
+    installAt: localToIso(draft.order?.install_at),
     assignee: draft.order?.assignee_name ?? null,
     items: draft.items,
+    notes: draft.order?.notes ?? null,
   }, t)
   return `${card}\n\n<b>${t.workshop.confirmTitle}</b>`
 }

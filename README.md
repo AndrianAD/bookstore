@@ -76,9 +76,18 @@ Every push to `main` triggers a production build on Vercel. There is no other de
   (the draft waits in `workshop_drafts`). Payments, stage changes, and updates are applied to the
   matched order and answered with an order card whose buttons move it to the next stage or mark
   it paid.
-- **Memory**: `workshop_memory` holds one Markdown document (company, owner, team, suppliers, rules,
-  client preferences, other). It is sent with every prompt; Gemini also returns new lasting facts,
-  which `mergeFacts()` appends under the right heading without duplicates.
+- **Memory**: `workshop_memory` holds one Markdown document (reply style, company, owner, team,
+  suppliers, rules, client preferences, other). It is sent with every prompt; Gemini also returns new
+  lasting facts, which `mergeFacts()` appends under the right heading without duplicates.
+- **Reply style**: the "Стиль відповідей" section of the memory overrides the default voice (a friendly
+  colleague, "ти", answer first, no officialese). The owner changes it by just saying so in the chat
+  ("відповідай коротше, без смайликів").
+- **Full order context**: every prompt includes all open orders with notes, client notes, payments,
+  materials, dates, and the whole dated history (`workshop_events`, with the owner's original words),
+  plus a short list of closed orders. That is what lets the bot write a dated summary of any order.
+- **Dates**: `deadline` (job finished by), `measure_at` and `install_at` (visits, with time; local
+  midnight means the time is unknown). Gemini gives local Kyiv times; `dates.ts` converts them.
+  Free-form details (wishes, problems, agreements) go to `notes` as dated lines.
 - Gemini model: `GEMINI_MODEL` (default `gemini-flash-latest`). On overload, timeout (15 s), or quota
   errors it falls back to `gemini-3.5-flash-lite`, then `gemini-flash-lite-latest`. The free tier
   allows only about 20 requests a day on the main model; enable billing in Google AI Studio for
@@ -133,6 +142,7 @@ Without the Telegram variables the site still works; Telegram features are simpl
    | 8 | `08_bot_orders.sql` | `orders.customer_telegram` and the `bot_sessions` table |
    | 9 | `09_workshop.sql` | Furniture workshop: `workshop_*` tables, memory document, `workshop-files` bucket |
    | 10 | `10_workshop_logs.sql` | `workshop_logs`: bot debug log read through `/api/workshop/logs` |
+   | 11 | `11_workshop_dates.sql` | `measure_at` and `install_at` on workshop orders |
 
    To skip the demo books on a real restore, delete the `insert into public.books …` block at the
    end of `init.sql` before running it.

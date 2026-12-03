@@ -1,4 +1,5 @@
 import { GeminiClient, GeminiPart, GeminiSchema } from '@/lib/ai/gemini'
+import { isoToLocal } from './dates'
 import { MEMORY_SECTION_KEYS, MEMORY_SECTIONS, MemoryFact } from './memory'
 import {
   ITEM_KINDS, ItemKind, PAYMENT_METHODS, PaymentKind, PaymentMethod, WorkshopCurrency, WorkshopMember,
@@ -18,6 +19,9 @@ export interface Interpretation {
     total_amount: number | null
     currency: WorkshopCurrency | null
     deadline: string | null
+    /** Local "YYYY-MM-DD" or "YYYY-MM-DDTHH:mm" in the workshop time zone. */
+    measure_at: string | null
+    install_at: string | null
     assignee_name: string | null
     notes: string | null
   } | null
@@ -39,14 +43,20 @@ export interface AssistantInput {
 }
 
 export interface AssistantContext {
-  today: string
+  /** Local date and time, "YYYY-MM-DD HH:mm". */
+  now: string
   language: string
   /** The long-term memory document (Markdown). */
   memory: string
   stages: WorkshopStage[]
   members: WorkshopMember[]
+  /** All orders, open and closed; closed ones are described briefly. */
   orders: WorkshopOrderDetails[]
 }
+
+const MAX_EVENTS_PER_ORDER = 40
+const MAX_RAW_INPUT_CHARS = 600
+const MAX_CLOSED_ORDERS = 50
 
 const nullableString: GeminiSchema = { type: 'STRING', nullable: true }
 const nullableNumber: GeminiSchema = { type: 'NUMBER', nullable: true }
@@ -75,11 +85,13 @@ function buildSchema(stageIds: string[]): GeminiSchema {
           title: { type: 'STRING', nullable: true, description: 'Short and specific, e.g. "Кухня кутова 3,2×1,8"' },
           total_amount: nullableNumber,
           currency: { type: 'STRING', enum: ['UAH', 'EUR', 'USD'], nullable: true },
-          deadline: { type: 'STRING', nullable: true, description: 'YYYY-MM-DD, e.g. the installation date' },
+          deadline: { type: 'STRING', nullable: true, description: 'YYYY-MM-DD: the date the whole job must be done by' },
+          measure_at: { type: 'STRING', nullable: true, description: 'Measurement visit, local YYYY-MM-DDTHH:mm or YYYY-MM-DD' },
+          install_at: { type: 'STRING', nullable: true, description: 'Installation visit, local YYYY-MM-DDTHH:mm or YYYY-MM-DD' },
           assignee_name: { type: 'STRING', nullable: true, description: 'Who does the job ("Робить Микола")' },
           notes: nullableString,
         },
-        required: ['title', 'total_amount', 'currency', 'deadline', 'assignee_name', 'notes'],
+        required: ['title', 'total_amount', 'currency', 'deadline', 'measure_at', 'install_at', 'assignee_name', 'notes'],
       },
       items: {
         type: 'ARRAY',
@@ -126,23 +138,67 @@ function buildSchema(stageIds: string[]): GeminiSchema {
   }
 }
 
-/** A compact view of open orders so Gemini can match "Петренко" to an order and answer questions. */
-function describeOrders(context: AssistantContext) {
-  return context.orders.map((order) => ({
+const truncate = (value: string | null, max: number) =>
+  value && value.length > max ? `${value.slice(0, max)}…` : value
+
+/**
+ * Everything known about an open order, with local timestamps, so Gemini can answer any question
+ * about it and write a dated summary. History is oldest first and keeps the owner's original words.
+ */
+function describeOpenOrder(order: WorkshopOrderDetails, context: AssistantContext) {
+  return {
     id: order.id,
     title: order.title,
     stage: order.stage,
-    client: order.client ? { name: order.client.name, phone: order.client.phone, address: order.client.address } : null,
+    created_at: isoToLocal(order.created_at),
+    client: order.client && {
+      name: order.client.name, phone: order.client.phone, address: order.client.address,
+      telegram: order.client.telegram, notes: order.client.notes,
+    },
     total: order.total_amount,
     currency: order.currency,
     paid: paidAmount(order),
     balance_due: balanceDue(order),
     deadline: order.deadline,
+    measure_at: isoToLocal(order.measure_at),
+    install_at: isoToLocal(order.install_at),
     assignee: assigneeLabel(order, context.members, order.assignee_id),
-    items: order.items.map((item) => item.details),
-    materials: order.materials.map((m) => `${m.name} (${m.status})`),
-    last_events: order.events.slice(0, 3).map((event) => event.text),
-  }))
+    notes: order.notes,
+    items: order.items.map((item) => ({ kind: item.kind, details: item.details, quantity: item.quantity, unit: item.unit })),
+    payments: order.payments.map((p) => ({ at: isoToLocal(p.paid_at), amount: p.amount, kind: p.kind, method: p.method, note: p.note })),
+    materials: order.materials.map((m) => ({ name: m.name, quantity: m.quantity, unit: m.unit, supplier: m.supplier, status: m.status })),
+    files: order.files.length,
+    history: [...order.events].reverse().slice(-MAX_EVENTS_PER_ORDER).map((event) => ({
+      at: isoToLocal(event.created_at),
+      kind: event.kind,
+      text: event.text,
+      said: truncate(event.raw_input, MAX_RAW_INPUT_CHARS),
+    })),
+  }
+}
+
+/** Closed orders only need enough to be found and recalled ("що ми робили Петренку минулого року"). */
+function describeClosedOrder(order: WorkshopOrderDetails) {
+  return {
+    id: order.id,
+    title: order.title,
+    client: order.client?.name ?? null,
+    phone: order.client?.phone ?? null,
+    total: order.total_amount,
+    currency: order.currency,
+    closed_at: isoToLocal(order.updated_at),
+    notes: truncate(order.notes, 200),
+  }
+}
+
+function describeOrders(context: AssistantContext) {
+  const closedStages = new Set(context.stages.filter((stage) => stage.is_closed).map((stage) => stage.id))
+  const open = context.orders.filter((order) => !closedStages.has(order.stage))
+  const closed = context.orders.filter((order) => closedStages.has(order.stage)).slice(0, MAX_CLOSED_ORDERS)
+  return {
+    open: open.map((order) => describeOpenOrder(order, context)),
+    closed: closed.map(describeClosedOrder),
+  }
 }
 
 function buildSystemPrompt(context: AssistantContext) {
@@ -156,9 +212,14 @@ function buildSystemPrompt(context: AssistantContext) {
     '- add_payment: money received for an existing order ("Петренко доплатив 55" means 55000 if prices are in thousands).',
     '- change_stage: the order moved forward. A stage is the step currently in progress, so when the work of a',
     '  stage is reported done, move to the NEXT stage ("заміри зроблені" → the stage after measuring). Use stage ids exactly.',
-    '- update_order: any other change to an existing order (new deadline, price, assignee, items, materials).',
+    '- update_order: any other change to an existing order (dates, price, assignee, items, materials, notes).',
+    '  Anything that has no field of its own (wishes, problems, agreements, what the client said) goes to order.notes',
+    '  as one short dated line, e.g. "03.12: клієнт просить ручки як у сусіда".',
     '- question: the owner asks about orders, money, schedule, or the company. Answer from the data and memory below in "reply".',
+    '  For a summary of an order ("саммері", "що там з…"), give a short status line, then the timeline from',
+    '  history, payments, and dates with day and time, then what is still open (money due, materials, next step).',
     '- remember: the owner only shares a fact to keep ("запам\'ятай…", "наш постачальник…"); put it in memory_facts.',
+    '  Requests about how you should talk ("відповідай на ти", "коротше", "без смайликів") go to the "style" section.',
     '- unclear: you cannot tell what to do; ask one short clarifying question in "reply".',
     '- memory_facts (any intent): lasting facts about the company, owner, team (names, roles, phones, skills),',
     '  suppliers, prices, working rules, or a client\'s lasting preferences. Not order details, amounts, or dates —',
@@ -168,8 +229,20 @@ function buildSystemPrompt(context: AssistantContext) {
     '- Match existing orders by number, client name, phone, or address; set order_id. Do not create a duplicate order.',
     '- Amounts are plain numbers; "85 тисяч" is 85000. Default currency is UAH.',
     '- Phone numbers in international format, e.g. +380671234567.',
-    `- Dates as YYYY-MM-DD. Today is ${context.today}; "до 20 грудня" means the nearest future 20 December.`,
-    `- Write "reply" and any text you compose (titles, notes) in ${context.language}. Keep "reply" short.`,
+    `- Now is ${context.now} (workshop local time). "20 грудня" means the nearest future 20 December, "завтра о 10" is tomorrow 10:00.`,
+    '- Three different dates: deadline (the job must be finished by, date only), measure_at (when someone goes to measure),',
+    '  install_at (when the installation happens). "Замір у четвер о 10" sets measure_at, never deadline.',
+    '  "Монтаж до 20 грудня" sets deadline; "монтуємо 20 грудня о 9" sets install_at. Give a time only if it was said.',
+    `- Write "reply" and any text you compose (titles, notes) in ${context.language}.`,
+    '  Keep "reply" short, except for summaries and reports, which may be longer. Plain text, no Markdown.',
+    '',
+    'How to talk in "reply":',
+    '- Follow the "Стиль відповідей" section of the memory first; it overrides everything in this list.',
+    '- Otherwise talk like a sharp, friendly colleague from the workshop, not like a form or a call centre.',
+    '  Use "ти", the owner\'s name if the memory has it, and client names. Natural spoken language.',
+    '- Lead with the answer. No filler ("Звичайно!", "Чудове питання"), no repeating the question,',
+    '  no officialese ("здійснено", "зафіксовано", "надано"). Say "Записав", "Ок, перевів на замір".',
+    '- At most one fitting emoji, and only where it helps. Point out what needs attention (a debt, a close deadline).',
     '- For create_order and updates, "reply" is a one-line summary of what you understood (nothing is saved yet).',
     '',
     'Workshop memory (what you know about the company; trust it, the owner keeps it up to date):',
@@ -177,7 +250,7 @@ function buildSystemPrompt(context: AssistantContext) {
     '',
     `Stages: ${JSON.stringify(context.stages.map((s) => ({ id: s.id, label: s.label })))}`,
     `Team: ${JSON.stringify(context.members.map((m) => ({ name: m.name, role: m.role })))}`,
-    `Open orders: ${JSON.stringify(describeOrders(context))}`,
+    `Orders (history is oldest first; "said" is the owner's original words): ${JSON.stringify(describeOrders(context))}`,
   ].join('\n')
 }
 

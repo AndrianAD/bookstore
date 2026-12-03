@@ -244,6 +244,8 @@ export const en: Dictionary = {
     paid: 'paid',
     due: 'due',
     until: 'by',
+    measure: 'Measuring',
+    install: 'Installation',
     voiceTranscript: '🎙',
     itemKinds: { cabinet: 'Cabinet', facades: 'Fronts', countertop: 'Countertop', hardware: 'Hardware', other: 'Other' },
     paymentMethods: { cash: 'in cash', card: 'by card', transfer: 'by transfer' },
