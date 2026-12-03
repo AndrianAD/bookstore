@@ -250,6 +250,7 @@ export const en: Dictionary = {
     measure: 'Measuring',
     install: 'Installation',
     voiceTranscript: '🎙',
+    photoTurn: 'photo',
     itemKinds: { cabinet: 'Cabinet', facades: 'Fronts', countertop: 'Countertop', hardware: 'Hardware', other: 'Other' },
     paymentMethods: { cash: 'in cash', card: 'by card', transfer: 'by transfer' },
   },

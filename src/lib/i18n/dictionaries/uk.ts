@@ -250,6 +250,7 @@ export const uk: Dictionary = {
     measure: 'Замір',
     install: 'Монтаж',
     voiceTranscript: '🎙',
+    photoTurn: 'фото',
     itemKinds: { cabinet: 'Корпус', facades: 'Фасади', countertop: 'Стільниця', hardware: 'Фурнітура', other: 'Інше' },
     paymentMethods: { cash: 'готівкою', card: 'карткою', transfer: 'переказом' },
   },

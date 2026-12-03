@@ -3,6 +3,7 @@ import { AppLogger } from '@/lib/logger'
 import { CallbackQuery, IncomingMessage, TelegramClient, escapeHtml } from '@/lib/telegram/client'
 import { AssistantInput, Interpretation, WorkshopAssistant } from './assistant'
 import { draftKeyboard, formatMoney, orderKeyboard, parseCallback, renderDraftCard, renderOrderCard } from './cards'
+import { ChatRole, ChatTurn, WorkshopConversation } from './conversation'
 import { WORKSHOP_TIMEZONE, localToIso, nowIn } from './dates'
 import { MemoryFact, WorkshopMemory } from './memory'
 import { OrderPatch, WorkshopRepository } from './repository'
@@ -22,6 +23,7 @@ interface WorkshopBotDeps {
   log?: AppLogger
   /** Null when speech is not configured or switched off with WORKSHOP_VOICE_REPLIES=off. */
   voice?: VoiceReplier | null
+  conversation?: WorkshopConversation | null
 }
 
 /** What is kept in workshop_drafts until the owner confirms a new order. */
@@ -101,7 +103,7 @@ export class WorkshopBot {
     const started = Date.now()
     try {
       input = await this.readInput(message)
-      interpretation = await this.deps.assistant.interpret(input, await this.context())
+      interpretation = await this.deps.assistant.interpret(input, await this.context(chatId))
     } catch (error) {
       await this.log.error('Assistant failed', { chatId, error })
       return client.sendMessage(chatId, t.workshop.failed)
@@ -115,6 +117,10 @@ export class WorkshopBot {
       memoryFacts: interpretation.memory_facts?.length ?? 0,
       transcript: interpretation.transcript?.slice(0, 300),
     })
+
+    const said = interpretation.transcript?.trim() || input.text?.trim() || ''
+    await this.addTurn(chatId, 'owner', message.photo?.length ? `[${t.workshop.photoTurn}] ${said}` : said)
+    await this.addTurn(chatId, 'assistant', interpretation.reply ?? '')
 
     const remembered = await this.deps.memory.remember(interpretation.memory_facts ?? [])
     const memoryNote = this.memoryNote(remembered)
@@ -133,6 +139,26 @@ export class WorkshopBot {
         await this.sendLong(chatId, [escapeHtml(interpretation.reply), memoryNote].filter(Boolean).join('\n\n'))
     }
     await this.speak(chatId, interpretation)
+  }
+
+  /** Chat history is a convenience: a missing table or a failed write must not break the reply. */
+  private async addTurn(chatId: number, role: ChatRole, text: string) {
+    if (!this.deps.conversation || !text.trim()) return
+    try {
+      await this.deps.conversation.add(chatId, role, text)
+    } catch (error) {
+      await this.log.warn('Could not save a chat turn', { error })
+    }
+  }
+
+  private async recentTurns(chatId: number): Promise<ChatTurn[]> {
+    if (!this.deps.conversation) return []
+    try {
+      return await this.deps.conversation.recent(chatId)
+    } catch (error) {
+      await this.log.warn('Could not read the chat history', { error })
+      return []
+    }
   }
 
   /** The voice version follows the text; turning voice off in this very message is respected. */
@@ -175,6 +201,7 @@ export class WorkshopBot {
       const draft = await repo.takeDraft<Draft>(parsed.draftId)
       if (!draft) return client.answerCallbackQuery(query.id, t.workshop.draftExpired)
       if (parsed.action === 'cancel') {
+        await this.addTurn(chatId, 'owner', `[${t.workshop.cancel}]`)
         await client.answerCallbackQuery(query.id)
         return client.editMessageText(chatId, messageId, t.workshop.cancelled)
       }
@@ -186,6 +213,8 @@ export class WorkshopBot {
         await repo.restoreDraft(draft).catch((restoreError) => this.log.error('Draft could not be restored', { restoreError }))
         throw error
       }
+      await this.addTurn(chatId, 'owner', `[${t.workshop.confirm}]`)
+      await this.addTurn(chatId, 'assistant', t.workshop.created(orderId))
       await client.answerCallbackQuery(query.id, t.workshop.created(orderId))
       return this.showOrder(chatId, orderId, t.workshop.created(orderId), messageId)
     }
@@ -196,6 +225,7 @@ export class WorkshopBot {
 
     if (parsed.action === 'stage') {
       const label = await this.changeStage(order, parsed.stageId, query.from.id)
+      await this.addTurn(chatId, 'owner', `[#${order.id}: ${t.workshop.nextStage(label)}]`)
       await client.answerCallbackQuery(query.id, t.workshop.stageChanged(label))
       return this.showOrder(chatId, order.id, t.workshop.stageChanged(label), messageId)
     }
@@ -204,6 +234,7 @@ export class WorkshopBot {
     if (due && due > 0) {
       await repo.addPayment(order.id, { amount: due, kind: 'payment' })
       await repo.addEvent(order.id, { kind: 'payment', text: t.workshop.paymentAdded(formatMoney(due, order.currency)), actor_telegram_id: query.from.id })
+      await this.addTurn(chatId, 'owner', `[#${order.id}: ${t.workshop.markPaid}]`)
     }
     await client.answerCallbackQuery(query.id)
     return this.showOrder(chatId, order.id, due ? t.workshop.paymentAdded(formatMoney(due, order.currency)) : null, messageId)
@@ -230,12 +261,12 @@ export class WorkshopBot {
     return input
   }
 
-  private async context() {
+  private async context(chatId: number) {
     const { repo, memory, t, timezone = WORKSHOP_TIMEZONE } = this.deps
-    const [stages, members, orders, memoryText] = await Promise.all([
-      repo.listStages(), repo.listMembers(), repo.listOrders(), memory.read(),
+    const [stages, members, orders, memoryText, conversation] = await Promise.all([
+      repo.listStages(), repo.listMembers(), repo.listOrders(), memory.read(), this.recentTurns(chatId),
     ])
-    return { now: nowIn(timezone) ?? '', language: t.workshop.aiLanguage, memory: memoryText, stages, members, orders }
+    return { now: nowIn(timezone) ?? '', language: t.workshop.aiLanguage, memory: memoryText, stages, members, orders, conversation }
   }
 
   private memoryNote(facts: MemoryFact[]) {

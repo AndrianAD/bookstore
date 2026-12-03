@@ -91,6 +91,10 @@ Every push to `main` triggers a production build on Vercel. There is no other de
 - **Full order context**: every prompt includes all open orders with notes, client notes, payments,
   materials, dates, and the whole dated history (`workshop_events`, with the owner's original words),
   plus a short list of closed orders. That is what lets the bot write a dated summary of any order.
+- **Chat history**: `workshop_chat_messages` keeps the owner's turns (voice transcripts included), the
+  bot's replies, and button taps. The last 20 turns from the past 48 hours go into every prompt, so
+  follow-ups and answers to the bot's own questions are understood; turns older than 30 days are pruned.
+  Without the table the bot still works, just without history.
 - **Dates**: `deadline` (job finished by), `measure_at` and `install_at` (visits, with time; local
   midnight means the time is unknown). Gemini gives local Kyiv times; `dates.ts` converts them.
   Free-form details (wishes, problems, agreements) go to `notes` as dated lines.
@@ -151,6 +155,7 @@ Without the Telegram variables the site still works; Telegram features are simpl
    | 9 | `09_workshop.sql` | Furniture workshop: `workshop_*` tables, memory document, `workshop-files` bucket |
    | 10 | `10_workshop_logs.sql` | `workshop_logs`: bot debug log read through `/api/workshop/logs` |
    | 11 | `11_workshop_dates.sql` | `measure_at` and `install_at` on workshop orders |
+   | 12 | `12_workshop_chat.sql` | `workshop_chat_messages`: recent chat turns for follow-up questions |
 
    To skip the demo books on a real restore, delete the `insert into public.books …` block at the
    end of `init.sql` before running it.

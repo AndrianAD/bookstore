@@ -1,4 +1,5 @@
 import { GeminiClient, GeminiPart, GeminiSchema } from '@/lib/ai/gemini'
+import type { ChatTurn } from './conversation'
 import { isoToLocal } from './dates'
 import { MEMORY_SECTION_KEYS, MEMORY_SECTIONS, MemoryFact } from './memory'
 import {
@@ -56,6 +57,8 @@ export interface AssistantContext {
   members: WorkshopMember[]
   /** All orders, open and closed; closed ones are described briefly. */
   orders: WorkshopOrderDetails[]
+  /** The last turns of this chat, oldest first, without the message being interpreted now. */
+  conversation: ChatTurn[]
 }
 
 const MAX_EVENTS_PER_ORDER = 40
@@ -299,6 +302,17 @@ function buildSystemPrompt(context: AssistantContext) {
     `Stages: ${JSON.stringify(context.stages.map((s) => ({ id: s.id, label: s.label })))}`,
     `Team: ${JSON.stringify(context.members.map((m) => ({ name: m.name, role: m.role })))}`,
     `Orders (history is oldest first; "said" is the owner's original words): ${JSON.stringify(describeOrders(context))}`,
+    '',
+    'Recent conversation with the owner, oldest first. The new message continues it: use it to understand',
+    'follow-ups ("так, до того ж", "а скільки він винен?") and answers to your own questions, and do not ask',
+    'again what was already said. The orders above are the current truth.',
+    'When the new message completes an earlier request that you asked about, merge them: everything the owner',
+    'said before (a date, an amount, an item) still applies, and the new message only adds what was missing.',
+    'Example: Owner "постав дату на перше січня" → You "Яку дату і до якого замовлення?" → Owner "у Петра,',
+    'замір, о 10" means measure_at = the 1st of January at 10:00 for Petro\'s order.',
+    context.conversation.length
+      ? context.conversation.map((turn) => `[${isoToLocal(turn.created_at)}] ${turn.role === 'owner' ? 'Owner' : 'You'}: ${turn.text}`).join('\n')
+      : '(no earlier messages)',
   ].join('\n')
 }
 

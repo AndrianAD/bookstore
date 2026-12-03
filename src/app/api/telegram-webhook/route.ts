@@ -16,6 +16,7 @@ import { readTelegramConfig } from '@/lib/telegram/config'
 import { OrderBot } from '@/lib/telegram/order-bot'
 import { isWorkshopUser } from '@/lib/workshop/access'
 import { WorkshopAssistant } from '@/lib/workshop/assistant'
+import { WorkshopConversation } from '@/lib/workshop/conversation'
 import { WorkshopMemory } from '@/lib/workshop/memory'
 import { WorkshopRepository } from '@/lib/workshop/repository'
 import { VoiceReplier } from '@/lib/workshop/voice'
@@ -50,6 +51,7 @@ function workshopBot({ client, supabase, repo, t, origin, log }: WorkshopBotPart
     client,
     repo,
     memory: new WorkshopMemory(supabase),
+    conversation: new WorkshopConversation(supabase),
     assistant: gemini
       ? new WorkshopAssistant(new GeminiClient(gemini.apiKey, gemini.model, (message) => void geminiLog.warn(message)))
       : null,

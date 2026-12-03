@@ -249,6 +249,7 @@ export const ru = {
     measure: 'Замер',
     install: 'Монтаж',
     voiceTranscript: '🎙',
+    photoTurn: 'фото',
     itemKinds: { cabinet: 'Корпус', facades: 'Фасады', countertop: 'Столешница', hardware: 'Фурнитура', other: 'Другое' },
     paymentMethods: { cash: 'наличными', card: 'картой', transfer: 'переводом' },
   },
