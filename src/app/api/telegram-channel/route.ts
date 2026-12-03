@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
         await sync.unpublishBook(request.id)
         return respond({ ok: true })
       case 'publish_all': {
-        await client.setWebhook(`${req.nextUrl.origin}/api/telegram-webhook`, webhookSecret(botToken), ['message'])
+        await client.setWebhook(`${req.nextUrl.origin}/api/telegram-webhook`, webhookSecret(botToken), ['message', 'callback_query'])
         const { synced, failed } = await sync.publishAll()
         return respond({ ok: failed.length === 0, synced, failed })
       }

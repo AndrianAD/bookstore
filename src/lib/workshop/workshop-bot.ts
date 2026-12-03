@@ -1,0 +1,287 @@
+import type { Dictionary } from '@/lib/i18n'
+import { CallbackQuery, IncomingMessage, TelegramClient, escapeHtml } from '@/lib/telegram/client'
+import { AssistantInput, Interpretation, WorkshopAssistant } from './assistant'
+import { draftKeyboard, formatMoney, orderKeyboard, parseCallback, renderDraftCard, renderOrderCard } from './cards'
+import { MemoryFact, WorkshopMemory } from './memory'
+import { OrderPatch, WorkshopRepository } from './repository'
+import { OrderSource, WorkshopOrderDetails, balanceDue } from './types'
+
+interface WorkshopBotDeps {
+  client: TelegramClient
+  repo: WorkshopRepository
+  memory: WorkshopMemory
+  /** Null when GEMINI_API_KEY is not configured. */
+  assistant: WorkshopAssistant | null
+  t: Dictionary
+  /** Base URL of the /workshop board, for the "Board" button. */
+  boardUrl: string | null
+  timezone?: string
+}
+
+/** What is kept in workshop_drafts until the owner confirms a new order. */
+interface Draft {
+  interpretation: Interpretation
+  source: OrderSource
+  telegramFileId: string | null
+  photo: { fileId: string; mimeType: string } | null
+}
+
+const HTML = { parse_mode: 'HTML' } as const
+
+function todayIn(timezone: string) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date())
+}
+
+function sourceOf(message: IncomingMessage): OrderSource {
+  if (message.voice || message.audio) return 'voice'
+  if (message.photo?.length) return 'photo'
+  return 'text'
+}
+
+/** The largest photo size is often several MB; a mid-size one is enough to read a measurement sheet. */
+function pickPhoto(message: IncomingMessage) {
+  const sizes = message.photo ?? []
+  return [...sizes].reverse().find((size) => Math.max(size.width, size.height) <= 1600) ?? sizes.at(-1) ?? null
+}
+
+/**
+ * The furniture workshop side of the bot: turns voice notes, texts, forwarded messages, and photos
+ * into orders, payments, and stage changes, and answers questions about them.
+ */
+export class WorkshopBot {
+  constructor(private readonly deps: WorkshopBotDeps) {}
+
+  async handleMessage(message: IncomingMessage) {
+    if (message.chat.type !== 'private') return
+    const { client, t } = this.deps
+    const chatId = message.chat.id
+
+    if (/^\/start(\s|$)/.test(message.text ?? '')) return client.sendMessage(chatId, t.workshop.welcome)
+    if (!this.deps.assistant) return client.sendMessage(chatId, t.workshop.notConfigured)
+
+    await client.sendChatAction(chatId, 'typing').catch(() => undefined)
+
+    let input: AssistantInput
+    let interpretation: Interpretation
+    try {
+      input = await this.readInput(message)
+      interpretation = await this.deps.assistant.interpret(input, await this.context())
+    } catch (error) {
+      console.error('Workshop assistant failed:', error)
+      return client.sendMessage(chatId, t.workshop.failed)
+    }
+
+    const remembered = await this.deps.memory.remember(interpretation.memory_facts ?? [])
+    const memoryNote = this.memoryNote(remembered)
+
+    switch (interpretation.intent) {
+      case 'create_order':
+        return this.proposeOrder(message, interpretation, memoryNote)
+      case 'add_payment':
+      case 'change_stage':
+      case 'update_order':
+        return this.applyToOrder(message, interpretation, memoryNote)
+      default:
+        return client.sendMessage(chatId, [escapeHtml(interpretation.reply), memoryNote].filter(Boolean).join('\n\n'), HTML)
+    }
+  }
+
+  async handleCallback(query: CallbackQuery) {
+    const { client, repo, t } = this.deps
+    const parsed = parseCallback(query.data)
+    const chatId = query.message?.chat.id
+    const messageId = query.message?.message_id
+    if (!parsed || !chatId || !messageId) return client.answerCallbackQuery(query.id)
+
+    if (parsed.action === 'confirm' || parsed.action === 'cancel') {
+      const draft = await repo.takeDraft<Draft>(parsed.draftId)
+      if (!draft) return client.answerCallbackQuery(query.id, t.workshop.draftExpired)
+      if (parsed.action === 'cancel') {
+        await client.answerCallbackQuery(query.id)
+        return client.editMessageText(chatId, messageId, t.workshop.cancelled)
+      }
+      const orderId = await this.createOrder(draft.payload, query.from.id)
+      await client.answerCallbackQuery(query.id, t.workshop.created(orderId))
+      return this.showOrder(chatId, orderId, t.workshop.created(orderId), messageId)
+    }
+    if (parsed.action !== 'stage' && parsed.action !== 'paid') return client.answerCallbackQuery(query.id)
+
+    const order = await repo.getOrder(parsed.orderId)
+    if (!order) return client.answerCallbackQuery(query.id, t.workshop.orderNotFound)
+
+    if (parsed.action === 'stage') {
+      const label = await this.changeStage(order, parsed.stageId, query.from.id)
+      await client.answerCallbackQuery(query.id, t.workshop.stageChanged(label))
+      return this.showOrder(chatId, order.id, t.workshop.stageChanged(label), messageId)
+    }
+
+    const due = balanceDue(order)
+    if (due && due > 0) {
+      await repo.addPayment(order.id, { amount: due, kind: 'payment' })
+      await repo.addEvent(order.id, { kind: 'payment', text: t.workshop.paymentAdded(formatMoney(due, order.currency)), actor_telegram_id: query.from.id })
+    }
+    await client.answerCallbackQuery(query.id)
+    return this.showOrder(chatId, order.id, due ? t.workshop.paymentAdded(formatMoney(due, order.currency)) : null, messageId)
+  }
+
+  private async readInput(message: IncomingMessage): Promise<AssistantInput> {
+    const { client } = this.deps
+    const input: AssistantInput = {
+      text: message.text ?? message.caption,
+      forwardedFrom: message.forward_origin?.sender_user_name
+        ?? [message.forward_origin?.sender_user?.first_name, message.forward_origin?.sender_user?.last_name].filter(Boolean).join(' ')
+        ?? null,
+    }
+    const audio = message.voice ?? message.audio
+    if (audio) {
+      const file = await client.downloadFile(audio.file_id)
+      input.audio = { data: file.data, mimeType: audio.mime_type ?? 'audio/ogg' }
+    }
+    const photo = pickPhoto(message)
+    if (photo) {
+      const file = await client.downloadFile(photo.file_id)
+      input.image = { data: file.data, mimeType: 'image/jpeg' }
+    }
+    return input
+  }
+
+  private async context() {
+    const { repo, memory, t, timezone = 'Europe/Kyiv' } = this.deps
+    const [stages, members, orders, memoryText] = await Promise.all([
+      repo.listStages(), repo.listMembers(), repo.listOpenOrders(), memory.read(),
+    ])
+    return { today: todayIn(timezone), language: t.workshop.aiLanguage, memory: memoryText, stages, members, orders }
+  }
+
+  private memoryNote(facts: MemoryFact[]) {
+    if (!facts.length) return null
+    return `${this.deps.t.workshop.remembered}\n${facts.map((fact) => `• ${escapeHtml(fact.fact)}`).join('\n')}`
+  }
+
+  private async proposeOrder(message: IncomingMessage, interpretation: Interpretation, memoryNote: string | null) {
+    const { client, repo, t } = this.deps
+    const photo = pickPhoto(message)
+    const draft: Draft = {
+      interpretation,
+      source: sourceOf(message),
+      telegramFileId: (message.voice ?? message.audio)?.file_id ?? null,
+      photo: photo ? { fileId: photo.file_id, mimeType: 'image/jpeg' } : null,
+    }
+    const draftId = await repo.saveDraft({ chat_id: message.chat.id, telegram_user_id: message.from?.id ?? 0, payload: draft })
+    const stages = await repo.listStages()
+    const text = [renderDraftCard(interpretation, stages, t), memoryNote].filter(Boolean).join('\n\n')
+    const sent = await client.sendMessage(message.chat.id, text, { ...HTML, reply_markup: draftKeyboard(draftId, t) })
+    await repo.attachDraftMessage(draftId, sent.message_id)
+  }
+
+  private async createOrder(draft: Draft, actorTelegramId: number) {
+    const { repo, t } = this.deps
+    const { interpretation: data } = draft
+    const members = await repo.listMembers()
+    const assignee = data.order?.assignee_name
+      ? members.find((member) => member.name.toLowerCase().includes(data.order!.assignee_name!.toLowerCase()))
+      : undefined
+
+    const client = data.client?.name || data.client?.phone
+      ? await repo.findOrCreateClient({
+          name: data.client.name ?? data.client.phone!,
+          phone: data.client.phone, address: data.client.address, telegram: data.client.telegram,
+        })
+      : null
+
+    const order = await repo.createOrder({
+      client_id: client?.id ?? null,
+      title: data.order?.title || t.workshop.noTitle,
+      stage: data.stage ?? undefined,
+      total_amount: data.order?.total_amount ?? null,
+      currency: data.order?.currency ?? 'UAH',
+      deadline: data.order?.deadline ?? null,
+      assignee_id: assignee?.id ?? null,
+      assignee_name: assignee ? null : data.order?.assignee_name ?? null,
+      notes: data.order?.notes ?? null,
+      source: draft.source,
+    })
+
+    await repo.addItems(order.id, data.items ?? [])
+    await repo.addMaterials(order.id, data.materials ?? [])
+    if (data.payment?.amount) await repo.addPayment(order.id, data.payment)
+    await repo.addEvent(order.id, {
+      kind: 'created', text: t.workshop.created(order.id), raw_input: data.transcript,
+      telegram_file_id: draft.telegramFileId, actor_telegram_id: actorTelegramId,
+    })
+    if (draft.photo) await this.saveFile(order.id, draft.photo.fileId)
+    return order.id
+  }
+
+  private async applyToOrder(message: IncomingMessage, data: Interpretation, memoryNote: string | null) {
+    const { client, repo, t } = this.deps
+    const order = data.order_id ? await repo.getOrder(data.order_id) : null
+    if (!order) return client.sendMessage(message.chat.id, t.workshop.orderNotFound)
+
+    const actor = message.from?.id ?? null
+    const notes: string[] = []
+
+    if (data.payment?.amount) {
+      await repo.addPayment(order.id, data.payment)
+      notes.push(t.workshop.paymentAdded(formatMoney(data.payment.amount, order.currency)))
+    }
+    if (data.stage && data.stage !== order.stage) {
+      notes.push(t.workshop.stageChanged(await this.changeStage(order, data.stage, actor)))
+    }
+
+    const patch: OrderPatch = {}
+    if (data.order?.title) patch.title = data.order.title
+    if (data.order?.total_amount != null) patch.total_amount = data.order.total_amount
+    if (data.order?.deadline) patch.deadline = data.order.deadline
+    if (data.order?.assignee_name) patch.assignee_name = data.order.assignee_name
+    if (data.order?.notes) patch.notes = [order.notes, data.order.notes].filter(Boolean).join('\n')
+    await repo.updateOrder(order.id, patch)
+    await repo.addItems(order.id, data.items ?? [])
+    await repo.addMaterials(order.id, data.materials ?? [])
+    if (Object.keys(patch).length || data.items?.length || data.materials?.length) notes.push(t.workshop.orderUpdated)
+
+    const photo = pickPhoto(message)
+    if (photo) {
+      await this.saveFile(order.id, photo.file_id)
+      notes.push(t.workshop.fileSaved)
+    }
+
+    await repo.addEvent(order.id, {
+      kind: data.intent, text: data.reply, raw_input: data.transcript,
+      telegram_file_id: (message.voice ?? message.audio)?.file_id ?? photo?.file_id ?? null, actor_telegram_id: actor,
+    })
+
+    const summary = [...notes, memoryNote].filter(Boolean).join('\n')
+    return this.showOrder(message.chat.id, order.id, summary || escapeHtml(data.reply))
+  }
+
+  private async changeStage(order: WorkshopOrderDetails, stageId: string, actor: number | null) {
+    const { repo, t } = this.deps
+    const stages = await repo.listStages()
+    const label = stages.find((stage) => stage.id === stageId)?.label ?? stageId
+    await repo.updateOrder(order.id, { stage: stageId })
+    await repo.addEvent(order.id, { kind: 'stage', text: t.workshop.stageChanged(label), actor_telegram_id: actor })
+    return label
+  }
+
+  /** Stores the photo in the private workshop-files bucket so the board can show it. */
+  private async saveFile(orderId: number, fileId: string) {
+    const { client, repo } = this.deps
+    const file = await client.downloadFile(fileId)
+    const extension = file.path.split('.').pop() || 'jpg'
+    const path = `orders/${orderId}/${Date.now()}.${extension}`
+    await repo.uploadFile(path, file.data, 'image/jpeg')
+    await repo.addFile(orderId, { storage_path: path, kind: 'photo', telegram_file_id: fileId })
+  }
+
+  /** Sends the order card, or rewrites the message the buttons belong to. */
+  private async showOrder(chatId: number, orderId: number, note: string | null, editMessageId?: number) {
+    const { client, repo, t, boardUrl } = this.deps
+    const [order, stages, members] = await Promise.all([repo.getOrder(orderId), repo.listStages(), repo.listMembers()])
+    if (!order) return
+    const text = [note, renderOrderCard(order, stages, members, t)].filter(Boolean).join('\n\n')
+    const extra = { ...HTML, reply_markup: orderKeyboard(order, stages, boardUrl, t) }
+    if (editMessageId) return client.editMessageText(chatId, editMessageId, text, extra)
+    return client.sendMessage(chatId, text, extra)
+  }
+}

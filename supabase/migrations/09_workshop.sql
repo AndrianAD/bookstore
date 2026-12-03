@@ -64,6 +64,8 @@ create table if not exists public.workshop_orders (
   currency     text not null default 'UAH' check (currency in ('UAH', 'EUR', 'USD')),
   deadline     date,
   assignee_id  uuid references public.workshop_members (id) on delete set null,
+  -- Free-text assignee for people who are not registered members yet
+  assignee_name text,
   source       text not null default 'manual' check (source in ('voice', 'text', 'photo', 'manual')),
   notes        text,
   created_at   timestamptz not null default now(),
@@ -197,6 +199,33 @@ create table if not exists public.workshop_settings (
 insert into public.workshop_settings (id) values (1) on conflict (id) do nothing;
 
 -- ------------------------------------------------------------
+-- Long-term memory of the assistant: one Markdown document with facts about
+-- the company, owner, team, suppliers, and rules. The bot appends facts it
+-- learns; the owner can edit it on /workshop.
+-- ------------------------------------------------------------
+create table if not exists public.workshop_memory (
+  id         smallint primary key default 1 check (id = 1),
+  content    text not null,
+  updated_at timestamptz not null default now()
+);
+
+insert into public.workshop_memory (id, content) values (1, $md$# Компанія
+
+# Власник
+
+# Команда
+
+# Постачальники
+
+# Ціни та правила
+
+# Особливості клієнтів
+
+# Інше
+$md$)
+on conflict (id) do nothing;
+
+-- ------------------------------------------------------------
 -- What the bot understood, waiting for "Все вірно?" confirmation
 -- ------------------------------------------------------------
 create table if not exists public.workshop_drafts (
@@ -221,7 +250,7 @@ begin
   foreach t in array array[
     'workshop_members', 'workshop_stages', 'workshop_clients', 'workshop_orders',
     'workshop_order_items', 'workshop_payments', 'workshop_materials', 'workshop_events',
-    'workshop_files', 'workshop_price_list', 'workshop_settings', 'workshop_drafts'
+    'workshop_files', 'workshop_price_list', 'workshop_settings', 'workshop_memory', 'workshop_drafts'
   ] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists "Authenticated users manage %1$s" on public.%1$I', t);

@@ -12,8 +12,13 @@ export interface TelegramMessage {
   message_id: number
 }
 
+export type InlineKeyboardButton =
+  | { text: string; url: string }
+  | { text: string; callback_data: string }
+  | { text: string; web_app: { url: string } }
+
 export interface InlineKeyboardMarkup {
-  inline_keyboard: Array<Array<{ text: string; url: string }>>
+  inline_keyboard: InlineKeyboardButton[][]
 }
 
 export interface TelegramUser {
@@ -23,17 +28,44 @@ export interface TelegramUser {
   last_name?: string
 }
 
+export interface TelegramFileRef {
+  file_id: string
+  file_unique_id: string
+  file_size?: number
+  mime_type?: string
+  duration?: number
+}
+
+export interface PhotoSize extends TelegramFileRef {
+  width: number
+  height: number
+}
+
 export interface IncomingMessage {
   message_id: number
   chat: { id: number; type: 'private' | 'group' | 'supergroup' | 'channel' }
   from?: TelegramUser
   text?: string
+  caption?: string
   contact?: { phone_number: string; user_id?: number }
+  voice?: TelegramFileRef
+  audio?: TelegramFileRef
+  /** Sizes from smallest to largest. */
+  photo?: PhotoSize[]
+  forward_origin?: { type: string; date: number; sender_user_name?: string; sender_user?: TelegramUser }
+}
+
+export interface CallbackQuery {
+  id: string
+  from: TelegramUser
+  data?: string
+  message?: { message_id: number; chat: { id: number } }
 }
 
 export interface TelegramUpdate {
   update_id: number
   message?: IncomingMessage
+  callback_query?: CallbackQuery
 }
 
 export class TelegramApiError extends Error {
@@ -81,6 +113,27 @@ export class TelegramClient {
 
   setWebhook(url: string, secretToken: string, allowedUpdates: string[]) {
     return this.call('setWebhook', { url, secret_token: secretToken, allowed_updates: allowedUpdates })
+  }
+
+  editMessageText(chatId: number, messageId: number, text: string, extra: Record<string, unknown> = {}) {
+    return this.call('editMessageText', { chat_id: chatId, message_id: messageId, text, ...extra })
+  }
+
+  answerCallbackQuery(callbackQueryId: string, text?: string) {
+    return this.call('answerCallbackQuery', { callback_query_id: callbackQueryId, ...(text ? { text } : {}) })
+  }
+
+  sendChatAction(chatId: number, action: 'typing' | 'record_voice' | 'upload_photo') {
+    return this.call('sendChatAction', { chat_id: chatId, action })
+  }
+
+  /** Downloads a file the bot received; Telegram serves files up to 20 MB to bots. */
+  async downloadFile(fileId: string) {
+    const file = await this.call<{ file_path?: string }>('getFile', { file_id: fileId })
+    if (!file.file_path) throw new TelegramApiError('getFile', 'No file path')
+    const res = await fetch(`${API_URL}/file/bot${this.token}/${file.file_path}`)
+    if (!res.ok) throw new TelegramApiError('downloadFile', `HTTP ${res.status}`)
+    return { data: Buffer.from(await res.arrayBuffer()), path: file.file_path }
   }
 }
 
