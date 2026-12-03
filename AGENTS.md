@@ -17,6 +17,16 @@ Telegram setup, the Vercel deployment, and the change history.
 - Check a deploy with `gh api repos/AndrianAD/bookstore/commits/<sha>/status`, then fetch
   https://bookstore-kappa-self.vercel.app.
 
+## Debugging the bot in production
+
+`GET https://bookstore-kappa-self.vercel.app/api/workshop/logs` returns the latest bot log lines
+(`workshop_logs` table, migration 10), the Telegram webhook state (`getWebhookInfo`: allowed updates,
+last delivery error), and which env vars are set. Query: `limit` (≤200), `level` (`info|warn|error`),
+`scope` prefix (`webhook`, `webhook.workshop`, `webhook.gemini`).
+Send `Authorization: Bearer <token>`, where the token is
+`sha256("workshop-logs:" + GEMINI_API_KEY)` in hex (`logsAccessToken()` in `src/lib/logger.ts`).
+Compute it from the key in `.env.local`; never print the key or the token in chat or commit them.
+
 ## Things that are easy to get wrong
 
 - Genres are stored as Russian strings in the database; translate them with `genreLabel()`.

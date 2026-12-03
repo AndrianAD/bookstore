@@ -44,6 +44,7 @@ export class GeminiClient {
   constructor(
     private readonly apiKey: string,
     model: string = DEFAULT_MODEL,
+    private readonly onFallback: (message: string) => void = (message) => console.warn(message),
   ) {
     this.models = [model, ...FALLBACK_MODELS.filter((fallback) => fallback !== model)]
   }
@@ -60,7 +61,7 @@ export class GeminiClient {
       } catch (error) {
         lastError = error
         if (!(error instanceof GeminiError) || !error.retryable) throw error
-        console.warn('Gemini model unavailable, trying the next one:', error.message)
+        this.onFallback(`Gemini model unavailable, trying the next one: ${error.message}`)
         await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
       }
     }

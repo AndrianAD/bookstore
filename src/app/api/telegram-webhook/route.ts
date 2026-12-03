@@ -3,13 +3,14 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { GeminiClient, readGeminiConfig } from '@/lib/ai/gemini'
 import { SupabaseBookRepository } from '@/lib/books/book-repository'
 import { Dictionary, getDictionary } from '@/lib/i18n'
+import { AppLogger } from '@/lib/logger'
 import { OrderNotifier } from '@/lib/orders/order-notifier'
 import { SupabaseOrderRepository } from '@/lib/orders/order-repository'
 import { readSiteLocale } from '@/lib/settings/site-settings'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { webhookSecret } from '@/lib/telegram/bot-link'
 import { SupabaseBotSessionStore } from '@/lib/telegram/bot-sessions'
-import { TelegramClient, TelegramUpdate } from '@/lib/telegram/client'
+import { IncomingMessage, TelegramClient, TelegramUpdate } from '@/lib/telegram/client'
 import { readTelegramConfig } from '@/lib/telegram/config'
 import { OrderBot } from '@/lib/telegram/order-bot'
 import { isWorkshopUser } from '@/lib/workshop/access'
@@ -21,16 +22,40 @@ import { WorkshopBot } from '@/lib/workshop/workshop-bot'
 // Voice notes go through Gemini, which can take several seconds and falls back between models.
 export const maxDuration = 60
 
-function workshopBot(client: TelegramClient, supabase: SupabaseClient, repo: WorkshopRepository, t: Dictionary, origin: string) {
+interface WorkshopBotParts {
+  client: TelegramClient
+  supabase: SupabaseClient
+  repo: WorkshopRepository
+  t: Dictionary
+  origin: string
+  log: AppLogger
+}
+
+function workshopBot({ client, supabase, repo, t, origin, log }: WorkshopBotParts) {
   const gemini = readGeminiConfig()
+  const geminiLog = log.child('gemini')
   return new WorkshopBot({
     client,
     repo,
     memory: new WorkshopMemory(supabase),
-    assistant: gemini ? new WorkshopAssistant(new GeminiClient(gemini.apiKey, gemini.model)) : null,
+    assistant: gemini
+      ? new WorkshopAssistant(new GeminiClient(gemini.apiKey, gemini.model, (message) => void geminiLog.warn(message)))
+      : null,
     t,
     boardUrl: `${origin}/workshop`,
+    log: log.child('workshop'),
   })
+}
+
+/** What arrived, without the content itself, so the log shows traffic at a glance. */
+function describeMessage(message: IncomingMessage) {
+  return {
+    chat: message.chat.type,
+    text: message.text ? message.text.slice(0, 80) : undefined,
+    voice: Boolean(message.voice || message.audio),
+    photo: Boolean(message.photo?.length),
+    forwarded: Boolean(message.forward_origin),
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -45,15 +70,24 @@ export async function POST(req: NextRequest) {
   const senderId = update.message?.from?.id ?? update.callback_query?.from.id
   if (!update.message && !update.callback_query) return NextResponse.json({ ok: true })
 
+  let log = new AppLogger(null, 'webhook')
   // Telegram retries any update that does not get a 200, so failures are logged, not returned.
   try {
     const supabase = createAdminClient()
+    log = new AppLogger(supabase, 'webhook')
     const client = new TelegramClient(botToken)
     const t = getDictionary(await readSiteLocale(supabase))
     const workshopRepo = new WorkshopRepository(supabase)
+    const workshop = await isWorkshopUser(senderId, workshopRepo)
 
-    if (await isWorkshopUser(senderId, workshopRepo)) {
-      const bot = workshopBot(client, supabase, workshopRepo, t, req.nextUrl.origin)
+    await log.info(update.callback_query ? 'callback' : 'message', {
+      senderId,
+      route: workshop ? 'workshop' : 'bookstore',
+      ...(update.message ? describeMessage(update.message) : { data: update.callback_query?.data }),
+    })
+
+    if (workshop) {
+      const bot = workshopBot({ client, supabase, repo: workshopRepo, t, origin: req.nextUrl.origin, log })
       if (update.callback_query) await bot.handleCallback(update.callback_query)
       else if (update.message) await bot.handleMessage(update.message)
       return NextResponse.json({ ok: true })
@@ -74,7 +108,7 @@ export async function POST(req: NextRequest) {
     })
     await bot.handle(update.message)
   } catch (error) {
-    console.error('Telegram webhook failed:', error)
+    await log.error('Telegram webhook failed', { senderId, error })
   }
   return NextResponse.json({ ok: true })
 }

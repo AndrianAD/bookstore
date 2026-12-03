@@ -1,4 +1,5 @@
 import type { Dictionary } from '@/lib/i18n'
+import { AppLogger } from '@/lib/logger'
 import { CallbackQuery, IncomingMessage, TelegramClient, escapeHtml } from '@/lib/telegram/client'
 import { AssistantInput, Interpretation, WorkshopAssistant } from './assistant'
 import { draftKeyboard, formatMoney, orderKeyboard, parseCallback, renderDraftCard, renderOrderCard } from './cards'
@@ -16,6 +17,7 @@ interface WorkshopBotDeps {
   /** Base URL of the /workshop board, for the "Board" button. */
   boardUrl: string | null
   timezone?: string
+  log?: AppLogger
 }
 
 /** What is kept in workshop_drafts until the owner confirms a new order. */
@@ -49,7 +51,11 @@ function pickPhoto(message: IncomingMessage) {
  * into orders, payments, and stage changes, and answers questions about them.
  */
 export class WorkshopBot {
-  constructor(private readonly deps: WorkshopBotDeps) {}
+  private readonly log: AppLogger
+
+  constructor(private readonly deps: WorkshopBotDeps) {
+    this.log = deps.log ?? new AppLogger(null, 'workshop')
+  }
 
   async handleMessage(message: IncomingMessage) {
     if (message.chat.type !== 'private') return
@@ -63,13 +69,23 @@ export class WorkshopBot {
 
     let input: AssistantInput
     let interpretation: Interpretation
+    const started = Date.now()
     try {
       input = await this.readInput(message)
       interpretation = await this.deps.assistant.interpret(input, await this.context())
     } catch (error) {
-      console.error('Workshop assistant failed:', error)
+      await this.log.error('Assistant failed', { chatId, error })
       return client.sendMessage(chatId, t.workshop.failed)
     }
+    await this.log.info('Interpreted', {
+      ms: Date.now() - started,
+      intent: interpretation.intent,
+      orderId: interpretation.order_id,
+      stage: interpretation.stage,
+      payment: interpretation.payment?.amount,
+      memoryFacts: interpretation.memory_facts?.length ?? 0,
+      transcript: interpretation.transcript?.slice(0, 300),
+    })
 
     const remembered = await this.deps.memory.remember(interpretation.memory_facts ?? [])
     const memoryNote = this.memoryNote(remembered)
@@ -88,9 +104,10 @@ export class WorkshopBot {
 
   async handleCallback(query: CallbackQuery) {
     try {
+      await this.log.info('Button', { data: query.data })
       await this.runCallback(query)
     } catch (error) {
-      console.error('Workshop button failed:', error)
+      await this.log.error('Button failed', { data: query.data, error })
       // Without an answer the button keeps spinning and the owner sees nothing.
       await this.deps.client.answerCallbackQuery(query.id, this.deps.t.workshop.failed).catch(() => undefined)
     }
@@ -115,7 +132,7 @@ export class WorkshopBot {
       try {
         orderId = await this.createOrder(draft.payload, query.from.id)
       } catch (error) {
-        await repo.restoreDraft(draft).catch((restoreError) => console.error('Draft could not be restored:', restoreError))
+        await repo.restoreDraft(draft).catch((restoreError) => this.log.error('Draft could not be restored', { restoreError }))
         throw error
       }
       await client.answerCallbackQuery(query.id, t.workshop.created(orderId))
@@ -230,7 +247,7 @@ export class WorkshopBot {
       })
       if (draft.photo) await this.saveFile(order.id, draft.photo.fileId)
     } catch (error) {
-      console.error(`Order #${order.id} was created, but some details were not saved:`, error)
+      await this.log.error(`Order #${order.id} was created, but some details were not saved`, { error })
     }
     return order.id
   }

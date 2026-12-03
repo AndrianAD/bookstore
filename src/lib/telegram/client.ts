@@ -115,6 +115,16 @@ export class TelegramClient {
     return this.call('setWebhook', { url, secret_token: secretToken, allowed_updates: allowedUpdates })
   }
 
+  getWebhookInfo() {
+    return this.call<{
+      url: string
+      pending_update_count: number
+      allowed_updates?: string[]
+      last_error_date?: number
+      last_error_message?: string
+    }>('getWebhookInfo', {})
+  }
+
   editMessageText(chatId: number, messageId: number, text: string, extra: Record<string, unknown> = {}) {
     return this.call('editMessageText', { chat_id: chatId, message_id: messageId, text, ...extra })
   }

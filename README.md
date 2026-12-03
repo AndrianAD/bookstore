@@ -132,6 +132,7 @@ Without the Telegram variables the site still works; Telegram features are simpl
    | 7 | `07_book_stock.sql` | `books.stock` (copies in stock, default 1) |
    | 8 | `08_bot_orders.sql` | `orders.customer_telegram` and the `bot_sessions` table |
    | 9 | `09_workshop.sql` | Furniture workshop: `workshop_*` tables, memory document, `workshop-files` bucket |
+   | 10 | `10_workshop_logs.sql` | `workshop_logs`: bot debug log read through `/api/workshop/logs` |
 
    To skip the demo books on a real restore, delete the `insert into public.books …` block at the
    end of `init.sql` before running it.
