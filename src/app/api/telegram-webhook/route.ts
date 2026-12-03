@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { GeminiClient, readGeminiConfig } from '@/lib/ai/gemini'
+import { GeminiSpeech, readSpeechConfig } from '@/lib/ai/gemini-speech'
 import { SupabaseBookRepository } from '@/lib/books/book-repository'
 import { Dictionary, getDictionary } from '@/lib/i18n'
 import { AppLogger } from '@/lib/logger'
@@ -17,6 +18,7 @@ import { isWorkshopUser } from '@/lib/workshop/access'
 import { WorkshopAssistant } from '@/lib/workshop/assistant'
 import { WorkshopMemory } from '@/lib/workshop/memory'
 import { WorkshopRepository } from '@/lib/workshop/repository'
+import { VoiceReplier } from '@/lib/workshop/voice'
 import { WorkshopBot } from '@/lib/workshop/workshop-bot'
 
 // Voice notes go through Gemini, which can take several seconds and falls back between models.
@@ -33,8 +35,18 @@ interface WorkshopBotParts {
 
 function workshopBot({ client, supabase, repo, t, origin, log }: WorkshopBotParts) {
   const gemini = readGeminiConfig()
+  const speech = readSpeechConfig()
   const geminiLog = log.child('gemini')
+  const voiceLog = log.child('voice')
   return new WorkshopBot({
+    voice: speech
+      ? new VoiceReplier(
+          new GeminiSpeech(speech.apiKey, speech.model, speech.voice, (message) => void voiceLog.warn(message)),
+          client,
+          t.workshop.voiceDirection,
+          voiceLog,
+        )
+      : null,
     client,
     repo,
     memory: new WorkshopMemory(supabase),

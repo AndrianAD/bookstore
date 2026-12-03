@@ -7,6 +7,7 @@ import { WORKSHOP_TIMEZONE, localToIso, nowIn } from './dates'
 import { MemoryFact, WorkshopMemory } from './memory'
 import { OrderPatch, WorkshopRepository } from './repository'
 import { OrderSource, WorkshopOrderDetails, balanceDue } from './types'
+import type { VoiceReplier } from './voice'
 
 interface WorkshopBotDeps {
   client: TelegramClient
@@ -19,6 +20,8 @@ interface WorkshopBotDeps {
   boardUrl: string | null
   timezone?: string
   log?: AppLogger
+  /** Null when speech is not configured or switched off with WORKSHOP_VOICE_REPLIES=off. */
+  voice?: VoiceReplier | null
 }
 
 /** What is kept in workshop_drafts until the owner confirms a new order. */
@@ -83,6 +86,12 @@ export class WorkshopBot {
     const chatId = message.chat.id
 
     if (/^\/start(\s|$)/.test(message.text ?? '')) return client.sendMessage(chatId, t.workshop.welcome)
+    const voiceCommand = message.text?.trim().match(/^\/voice_(on|off)(@\w+)?$/)
+    if (voiceCommand) {
+      const enabled = voiceCommand[1] === 'on'
+      await this.deps.repo.setVoiceReplies(enabled)
+      return client.sendMessage(chatId, enabled ? t.workshop.voiceOn : t.workshop.voiceOff)
+    }
     if (!this.deps.assistant) return client.sendMessage(chatId, t.workshop.notConfigured)
 
     await client.sendChatAction(chatId, 'typing').catch(() => undefined)
@@ -109,17 +118,35 @@ export class WorkshopBot {
 
     const remembered = await this.deps.memory.remember(interpretation.memory_facts ?? [])
     const memoryNote = this.memoryNote(remembered)
+    if (typeof interpretation.voice_replies === 'boolean') await this.deps.repo.setVoiceReplies(interpretation.voice_replies)
 
     switch (interpretation.intent) {
       case 'create_order':
-        return this.proposeOrder(message, interpretation, memoryNote)
+        await this.proposeOrder(message, interpretation, memoryNote)
+        break
       case 'add_payment':
       case 'change_stage':
       case 'update_order':
-        return this.applyToOrder(message, interpretation, memoryNote)
+        await this.applyToOrder(message, interpretation, memoryNote)
+        break
       default:
-        return this.sendLong(chatId, [escapeHtml(interpretation.reply), memoryNote].filter(Boolean).join('\n\n'))
+        await this.sendLong(chatId, [escapeHtml(interpretation.reply), memoryNote].filter(Boolean).join('\n\n'))
     }
+    await this.speak(chatId, interpretation)
+  }
+
+  /** The voice version follows the text; turning voice off in this very message is respected. */
+  private async speak(chatId: number, interpretation: Interpretation) {
+    if (!this.deps.voice || interpretation.voice_replies === false) return
+    const text = interpretation.spoken_reply?.trim() || interpretation.reply?.trim()
+    if (!text) return
+    try {
+      if (!(await this.deps.repo.voiceRepliesEnabled())) return
+    } catch (error) {
+      await this.log.warn('Could not read the voice setting', { error })
+      return
+    }
+    await this.deps.voice.speak(chatId, text)
   }
 
   private async sendLong(chatId: number, html: string) {

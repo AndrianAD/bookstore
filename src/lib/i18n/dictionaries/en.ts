@@ -222,7 +222,10 @@ export const en: Dictionary = {
   },
   workshop: {
     aiLanguage: 'English',
-    welcome: "Hey! 👋 I'm your workshop assistant. Send a voice note, a text, or forward a client's message and I'll file it under the right order. Ask me anything: “what are we installing today?”, “who owes us?”, “what's up with Petrenko?”",
+    voiceOn: "🔊 Got it, buddy, I'll talk out loud too",
+    voiceOff: '🔇 Okay, no voice notes — text only',
+    voiceDirection: 'Say it in English warmly, casually, and friendly, like an old friend and workshop partner',
+    welcome: "Hey buddy! 👋 I'm here. Send a voice note, a text, or forward what the clients wrote and I'll sort it into orders. Ask me anything: “what are we installing today?”, “who owes us?”, “what's up with Petrenko?”",
     notConfigured: 'The assistant is not set up yet: add GEMINI_API_KEY in Vercel.',
     failed: "Something went wrong and I couldn't read that 😕 Try again in a minute.",
     confirmTitle: 'Is this right?',

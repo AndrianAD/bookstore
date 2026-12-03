@@ -79,9 +79,15 @@ Every push to `main` triggers a production build on Vercel. There is no other de
 - **Memory**: `workshop_memory` holds one Markdown document (reply style, company, owner, team,
   suppliers, rules, client preferences, other). It is sent with every prompt; Gemini also returns new
   lasting facts, which `mergeFacts()` appends under the right heading without duplicates.
-- **Reply style**: the "Стиль відповідей" section of the memory overrides the default voice (a friendly
-  colleague, "ти", answer first, no officialese). The owner changes it by just saying so in the chat
-  ("відповідай коротше, без смайликів").
+- **Reply style**: the "Стиль відповідей" section of the memory overrides the default voice (the owner's
+  old buddy from the workshop: "ти", "брате", answer first, no officialese; the prompt shows bad → good
+  examples). The owner changes it by just saying so in the chat ("відповідай коротше, без смайликів").
+- **Voice replies**: after the text, the bot sends the same answer as a voice message. Gemini writes a
+  short `spoken_reply` (numbers in words), a Gemini speech model (`GEMINI_TTS_MODEL`, default
+  `gemini-3.8-flash-tts`, voice `GEMINI_TTS_VOICE`, default `Puck`) reads it, and `audio/encode.ts`
+  turns the audio into MP3 for `sendVoice`. Switches: `/voice_on` and `/voice_off` or just "без
+  голосових" in the chat (stored in `workshop_settings.voice_replies`), and `WORKSHOP_VOICE_REPLIES=off`
+  in Vercel turns voice off entirely. A failed voice reply is logged; the text has already been sent.
 - **Full order context**: every prompt includes all open orders with notes, client notes, payments,
   materials, dates, and the whole dated history (`workshop_events`, with the owner's original words),
   plus a short list of closed orders. That is what lets the bot write a dated summary of any order.
@@ -117,6 +123,8 @@ For local development copy `.env.local.example` to `.env.local`.
 | `GEMINI_API_KEY` | for the workshop | Google AI Studio key for the workshop assistant |
 | `GEMINI_MODEL` | no | Main Gemini model, default `gemini-flash-latest` |
 | `WORKSHOP_TELEGRAM_USER_IDS` | for the workshop | Telegram user ids of the workshop team, comma-separated (get one from @userinfobot) |
+| `WORKSHOP_VOICE_REPLIES` | no | `off` disables voice replies regardless of the chat setting |
+| `GEMINI_TTS_MODEL` / `GEMINI_TTS_VOICE` | no | Speech model (default `gemini-3.8-flash-tts`) and voice (default `Puck`) |
 
 Without the Telegram variables the site still works; Telegram features are simply skipped.
 

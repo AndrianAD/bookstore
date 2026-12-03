@@ -133,6 +133,19 @@ export class TelegramClient {
     return this.call('answerCallbackQuery', { callback_query_id: callbackQueryId, ...(text ? { text } : {}) })
   }
 
+  /** Uploads audio as a voice message; Telegram accepts OGG/Opus, MP3, or M4A here. */
+  async sendVoice(chatId: number, audio: Buffer, options: { mimeType: string; filename: string; duration?: number }) {
+    const form = new FormData()
+    form.append('chat_id', String(chatId))
+    form.append('voice', new Blob([new Uint8Array(audio)], { type: options.mimeType }), options.filename)
+    if (options.duration) form.append('duration', String(options.duration))
+
+    const res = await fetch(`${API_URL}/bot${this.token}/sendVoice`, { method: 'POST', body: form })
+    const json = (await res.json()) as TelegramResponse<TelegramMessage>
+    if (!json.ok) throw new TelegramApiError('sendVoice', json.description ?? 'Unknown error')
+    return json.result as TelegramMessage
+  }
+
   sendChatAction(chatId: number, action: 'typing' | 'record_voice' | 'upload_photo') {
     return this.call('sendChatAction', { chat_id: chatId, action })
   }

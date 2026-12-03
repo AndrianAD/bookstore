@@ -168,6 +168,16 @@ export class WorkshopRepository {
     return data.signedUrl
   }
 
+  /** Voice replies are on unless the owner turned them off; a missing settings row counts as on. */
+  async voiceRepliesEnabled() {
+    const data = check(await this.supabase.from('workshop_settings').select('voice_replies').eq('id', 1).maybeSingle())
+    return (data as { voice_replies: boolean } | null)?.voice_replies ?? true
+  }
+
+  async setVoiceReplies(enabled: boolean) {
+    check(await this.supabase.from('workshop_settings').upsert({ id: 1, voice_replies: enabled, updated_at: new Date().toISOString() }))
+  }
+
   async saveDraft<T>(draft: { chat_id: number; telegram_user_id: number; payload: T }) {
     const created = check(await this.supabase.from('workshop_drafts').insert(draft).select('id').single())
     return (created as { id: string }).id
