@@ -64,6 +64,31 @@ Every push to `main` triggers a production build on Vercel. There is no other de
   the order and notifies the shop chat. The customer's Telegram `@username` is stored with the order.
 - Order notifications: every order (website or bot) is sent to the chats in `TELEGRAM_CHAT_ID`.
 
+**Furniture workshop assistant** (same bot, same database, `workshop_*` tables)
+- Telegram users listed in `WORKSHOP_TELEGRAM_USER_IDS` (or in the `workshop_members` table) talk to
+  `WorkshopBot`; everyone else gets the bookstore bot above. If the workshop lookup fails for any
+  reason, the message goes to the bookstore bot, so customers are never affected.
+- The owner sends a voice note, text, forwarded client message, or photo. One Gemini call
+  (`src/lib/workshop/assistant.ts`) transcribes it and returns structured JSON: intent
+  (`create_order`, `add_payment`, `change_stage`, `update_order`, `question`, `remember`, `unclear`)
+  plus client, order, items, materials, payment, and stage fields.
+- New orders are shown as an "Is this right?" card and saved only after the owner taps confirm
+  (the draft waits in `workshop_drafts`). Payments, stage changes, and updates are applied to the
+  matched order and answered with an order card whose buttons move it to the next stage or mark
+  it paid.
+- **Memory**: `workshop_memory` holds one Markdown document (company, owner, team, suppliers, rules,
+  client preferences, other). It is sent with every prompt; Gemini also returns new lasting facts,
+  which `mergeFacts()` appends under the right heading without duplicates.
+- Gemini model: `GEMINI_MODEL` (default `gemini-flash-latest`). On overload, timeout (15 s), or quota
+  errors it falls back to `gemini-3.5-flash-lite`, then `gemini-flash-lite-latest`. The free tier
+  allows only about 20 requests a day on the main model; enable billing in Google AI Studio for
+  real use (the free tier may also use the data for training).
+- Inline buttons need `callback_query` updates: press **Update Telegram** in the admin panel after
+  deploying, so the webhook is registered with them.
+- Not built yet: the `/workshop` board and Mini App, the morning digest, the price list and estimates,
+  voice replies, and the client status page (see the plan in the owner's Cursor store,
+  `mebli-workshop-plan.md`).
+
 ---
 
 ## Environment variables
@@ -80,6 +105,9 @@ For local development copy `.env.local.example` to `.env.local`.
 | `TELEGRAM_BOT_TOKEN` | for Telegram | Bot token from @BotFather |
 | `TELEGRAM_CHAT_ID` | for notifications | Chat id(s) that receive new orders, comma-separated |
 | `TELEGRAM_CHANNEL_ID` | for the channel | `@channel_username` or the numeric id `-100…` (the numeric id survives renaming the channel) |
+| `GEMINI_API_KEY` | for the workshop | Google AI Studio key for the workshop assistant |
+| `GEMINI_MODEL` | no | Main Gemini model, default `gemini-flash-latest` |
+| `WORKSHOP_TELEGRAM_USER_IDS` | for the workshop | Telegram user ids of the workshop team, comma-separated (get one from @userinfobot) |
 
 Without the Telegram variables the site still works; Telegram features are simply skipped.
 
@@ -103,6 +131,7 @@ Without the Telegram variables the site still works; Telegram features are simpl
    | 6 | `06_site_settings.sql` | `site_settings` table with the site language |
    | 7 | `07_book_stock.sql` | `books.stock` (copies in stock, default 1) |
    | 8 | `08_bot_orders.sql` | `orders.customer_telegram` and the `bot_sessions` table |
+   | 9 | `09_workshop.sql` | Furniture workshop: `workshop_*` tables, memory document, `workshop-files` bucket |
 
    To skip the demo books on a real restore, delete the `insert into public.books …` block at the
    end of `init.sql` before running it.
