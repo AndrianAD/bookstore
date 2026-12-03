@@ -320,8 +320,10 @@ export class WorkshopBot {
       telegram_file_id: (message.voice ?? message.audio)?.file_id ?? photo?.file_id ?? null, actor_telegram_id: actor,
     })
 
-    const summary = [...notes, memoryNote].filter(Boolean).join('\n')
-    return this.showOrder(message.chat.id, order.id, summary || escapeHtml(data.reply))
+    // The assistant's own words lead the card; the fixed notes are only a fallback when it said nothing.
+    const headline = data.reply?.trim() ? escapeHtml(data.reply.trim()) : notes.join('\n')
+    const extras = photo ? [t.workshop.fileSaved, memoryNote] : [memoryNote]
+    return this.showOrder(message.chat.id, order.id, [headline, ...extras].filter(Boolean).join('\n\n'))
   }
 
   private async changeStage(order: WorkshopOrderDetails, stageId: string, actor: number | null) {
