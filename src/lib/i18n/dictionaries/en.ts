@@ -242,7 +242,6 @@ export const en: Dictionary = {
     remembered: '🧠 Remembered:',
     nextStage: (stage: string) => `➡️ ${stage}`,
     markPaid: '💰 Paid in full',
-    openBoard: '📋 Board',
     noTitle: 'Untitled',
     paid: 'paid',
     due: 'due',

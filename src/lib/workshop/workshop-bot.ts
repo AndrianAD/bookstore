@@ -17,8 +17,6 @@ interface WorkshopBotDeps {
   /** Null when GEMINI_API_KEY is not configured. */
   assistant: WorkshopAssistant | null
   t: Dictionary
-  /** Base URL of the /workshop board, for the "Board" button. */
-  boardUrl: string | null
   timezone?: string
   log?: AppLogger
   /** Null when speech is not configured or switched off with WORKSHOP_VOICE_REPLIES=off. */
@@ -405,11 +403,11 @@ export class WorkshopBot {
 
   /** Sends the order card, or rewrites the message the buttons belong to. */
   private async showOrder(chatId: number, orderId: number, note: string | null, editMessageId?: number) {
-    const { client, repo, t, boardUrl } = this.deps
+    const { client, repo, t } = this.deps
     const [order, stages, members] = await Promise.all([repo.getOrder(orderId), repo.listStages(), repo.listMembers()])
     if (!order) return
     const text = [note, renderOrderCard(order, stages, members, t)].filter(Boolean).join('\n\n')
-    const extra = { ...HTML, reply_markup: orderKeyboard(order, stages, boardUrl, t) }
+    const extra = { ...HTML, reply_markup: orderKeyboard(order, stages, t) }
     if (editMessageId) return client.editMessageText(chatId, editMessageId, text, extra)
     return client.sendMessage(chatId, text, extra)
   }

@@ -75,7 +75,7 @@ Every push to `main` triggers a production build on Vercel. There is no other de
 - New orders are shown as an "Is this right?" card and saved only after the owner taps confirm
   (the draft waits in `workshop_drafts`). Payments, stage changes, and updates are applied to the
   matched order and answered with an order card whose buttons move it to the next stage or mark
-  it paid.
+  it paid. (A "Board" button returns once the `/workshop` page exists.)
 - **Memory**: `workshop_memory` holds one Markdown document (reply style, company, owner, team,
   suppliers, rules, client preferences, other). It is sent with every prompt; Gemini also returns new
   lasting facts, which `mergeFacts()` appends under the right heading without duplicates.

@@ -30,11 +30,10 @@ interface WorkshopBotParts {
   supabase: SupabaseClient
   repo: WorkshopRepository
   t: Dictionary
-  origin: string
   log: AppLogger
 }
 
-function workshopBot({ client, supabase, repo, t, origin, log }: WorkshopBotParts) {
+function workshopBot({ client, supabase, repo, t, log }: WorkshopBotParts) {
   const gemini = readGeminiConfig()
   const speech = readSpeechConfig()
   const geminiLog = log.child('gemini')
@@ -56,7 +55,6 @@ function workshopBot({ client, supabase, repo, t, origin, log }: WorkshopBotPart
       ? new WorkshopAssistant(new GeminiClient(gemini.apiKey, gemini.model, (message) => void geminiLog.warn(message)))
       : null,
     t,
-    boardUrl: `${origin}/workshop`,
     log: log.child('workshop'),
   })
 }
@@ -101,7 +99,7 @@ export async function POST(req: NextRequest) {
     })
 
     if (workshop) {
-      const bot = workshopBot({ client, supabase, repo: workshopRepo, t, origin: req.nextUrl.origin, log })
+      const bot = workshopBot({ client, supabase, repo: workshopRepo, t, log })
       if (update.callback_query) await bot.handleCallback(update.callback_query)
       else if (update.message) await bot.handleMessage(update.message)
       return NextResponse.json({ ok: true })

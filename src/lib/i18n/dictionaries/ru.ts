@@ -241,7 +241,6 @@ export const ru = {
     remembered: '🧠 Запомнил:',
     nextStage: (stage: string) => `➡️ ${stage}`,
     markPaid: '💰 Оплачено полностью',
-    openBoard: '📋 Доска',
     noTitle: 'Без названия',
     paid: 'оплачено',
     due: 'остаток',

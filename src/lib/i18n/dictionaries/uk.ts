@@ -242,7 +242,6 @@ export const uk: Dictionary = {
     remembered: '🧠 Запамʼятав:',
     nextStage: (stage: string) => `➡️ ${stage}`,
     markPaid: '💰 Оплачено повністю',
-    openBoard: '📋 Дошка',
     noTitle: 'Без назви',
     paid: 'сплачено',
     due: 'залишок',

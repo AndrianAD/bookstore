@@ -138,7 +138,7 @@ export function draftKeyboard(draftId: string, t: Dictionary): InlineKeyboardMar
   ]] }
 }
 
-export function orderKeyboard(order: WorkshopOrderDetails, stages: WorkshopStage[], boardUrl: string | null, t: Dictionary): InlineKeyboardMarkup {
+export function orderKeyboard(order: WorkshopOrderDetails, stages: WorkshopStage[], t: Dictionary): InlineKeyboardMarkup {
   const current = stages.findIndex((stage) => stage.id === order.stage)
   const next = current >= 0 ? stages[current + 1] : undefined
   const due = balanceDue(order)
@@ -147,7 +147,5 @@ export function orderKeyboard(order: WorkshopOrderDetails, stages: WorkshopStage
   if (next) row.push({ text: t.workshop.nextStage(next.label), callback_data: CALLBACK.stage(order.id, next.id) })
   if (due !== null && due > 0) row.push({ text: t.workshop.markPaid, callback_data: CALLBACK.paid(order.id) })
 
-  const rows: InlineKeyboardMarkup['inline_keyboard'] = row.length ? [row] : []
-  if (boardUrl) rows.push([{ text: t.workshop.openBoard, url: `${boardUrl}/orders/${order.id}` }])
-  return { inline_keyboard: rows }
+  return { inline_keyboard: row.length ? [row] : [] }
 }
